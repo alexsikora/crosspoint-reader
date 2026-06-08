@@ -49,6 +49,14 @@ const char* getAttribute(const XML_Char** atts, const char* attrName) {
   return nullptr;
 }
 
+// Kobo (KePub) conversion injects a <span class="koboSpan" id="kobo.<para>.<seg>"> around
+// every text segment purely for its own reader's pagination/progress tracking. These ids are
+// never link targets (no content ever references #kobo.*), but a whole-book single-file chapter
+// can contain tens of thousands of them. Recording each as a navigation anchor accumulates a
+// resident std::string per id and exhausts the ~380KB heap mid-index. Such ids carry no
+// navigable meaning, so they are skipped when collecting anchors.
+bool isNonNavigableAnchorId(const char* id) { return id != nullptr && strncmp(id, "kobo.", 5) == 0; }
+
 bool isInternalEpubLink(const char* href) {
   if (!href || href[0] == '\0') return false;
   if (strncmp(href, "http://", 7) == 0 || strncmp(href, "https://", 8) == 0) return false;
@@ -293,7 +301,11 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       } else if (strcmp(atts[i], "id") == 0) {
         // Defer both anchor recording and TOC page breaks until startNewTextBlock,
         // after the previous block is flushed to pages via makePages().
-        self->pendingAnchorId = atts[i + 1];
+        // Skip Kobo pagination span ids: they are never navigation targets and a single
+        // whole-book chapter can hold tens of thousands of them, exhausting the heap.
+        if (!isNonNavigableAnchorId(atts[i + 1])) {
+          self->pendingAnchorId = atts[i + 1];
+        }
       } else if (strcmp(atts[i], "dir") == 0) {
         dirAttr = atts[i + 1];
       }
